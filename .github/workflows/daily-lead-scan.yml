@@ -27,11 +27,18 @@ jobs:
       - name: Run lead scanner
         working-directory: ai-money-agent
         run: python main.py
+      - name: Run assistant team
+        if: always()
+        working-directory: ai-money-agent
+        run: python agent_team.py
       - name: Save CSV report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: freelance-leads
-          path: ai-money-agent/leads.csv
+          path: |
+            ai-money-agent/leads.csv
+            ai-money-agent/agent_report.md
+            ai-money-agent/agent_results.json
           if-no-files-found: ignore
           retention-days: 7
