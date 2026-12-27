@@ -4,6 +4,8 @@ import csv
 import json
 import os
 import re
+import urllib.error
+import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -123,7 +125,15 @@ def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[L
         if not url.startswith(("https://", "http://")):
             continue
         print(f"Проверяю: {source['name']}")
-        parsed = feedparser.parse(url)
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; AIMoneyAgent/1.0)", "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"})
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                feed_body = response.read()
+            parsed = feedparser.parse(feed_body)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            stats["feeds"] += 1
+            print(f"Не удалось загрузить RSS {source['name']}: {type(exc).__name__}: {str(exc)[:160]}")
+            continue
         stats["feeds"] += 1
         stats["entries"] += len(parsed.entries)
         print(f"Получено записей из источника: {len(parsed.entries)}")
