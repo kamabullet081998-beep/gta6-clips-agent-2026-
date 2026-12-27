@@ -52,7 +52,7 @@ class Lead:
 
 
 def clean(value: str) -> str:
-    return re.sub(r"\\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
 def classify(text: str) -> tuple[str, int]:
@@ -74,7 +74,7 @@ def assess(title: str, summary: str, track_score: int) -> tuple[int, str, str, s
     text = (title + " " + summary).casefold()
     risk_hits = [term for term in RISK_TERMS if term in text]
     excluded = [term for term in EXCLUDE_TERMS if term in text]
-    budget_match = re.search(r"(\\d[\\d\\s]{2,}(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:лей|ля|ль)?))", title + " " + summary, re.I)
+    budget_match = re.search(r"(\d[\d\s]{2,}(?:[.,]\d{1,2})?\s*(?:₽|руб(?:лей|ля|ль)?))", title + " " + summary, re.I)
     budget = clean(budget_match.group(1)) if budget_match else "Не указан"
     ai_hits = [term for term in AI_TERMS if term in text]
     ai_fit = "Высокая" if len(ai_hits) >= 2 else ("Средняя" if ai_hits else "Требует ручной оценки")
