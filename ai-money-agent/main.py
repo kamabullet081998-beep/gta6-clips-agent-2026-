@@ -117,12 +117,18 @@ def make_draft(title: str, track: str, summary: str) -> str:
 
 def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[Lead]:
     found: dict[str, Lead] = {}
+    stats = {"feeds": 0, "entries": 0, "matched_track": 0, "filtered_score": 0, "accepted": 0}
     for source in sources:
         url = source["url"]
         if not url.startswith(("https://", "http://")):
             continue
         print(f"Проверяю: {source['name']}")
         parsed = feedparser.parse(url)
+        stats["feeds"] += 1
+        stats["entries"] += len(parsed.entries)
+        print(f"Получено записей из источника: {len(parsed.entries)}")
+        if getattr(parsed, "bozo", False):
+            print(f"Предупреждение RSS: {getattr(parsed, 'bozo_exception', 'ошибка разбора')}")
         if getattr(parsed, "bozo", False) and not parsed.entries:
             print(f"Не удалось прочитать ленту: {getattr(parsed, 'bozo_exception', 'unknown error')}")
             continue
@@ -136,11 +142,15 @@ def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[L
             track, track_score = classify(title + " " + summary)
             if track_score == 0:
                 continue
+            stats["matched_track"] += 1
             score, risk, budget, ai_fit, reason, warning = assess(title, summary, track_score)
             if score < min_score or score == 0:
+                stats["filtered_score"] += 1
                 continue
+            stats["accepted"] += 1
             found[link] = Lead(title, link, summary[:600], name, track, score, risk, budget, ai_fit, reason, warning,
                                make_draft(title, track, summary))
+    print("Диагностика источников:", json.dumps(stats, ensure_ascii=False))
     return sorted(found.values(), key=lambda x: (x.risk_level == "Низкий", x.score, x.budget_hint != "Не указан"), reverse=True)
 
 
