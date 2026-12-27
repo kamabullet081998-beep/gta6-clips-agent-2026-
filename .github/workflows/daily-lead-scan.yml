@@ -29,6 +29,15 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r ai-money-agent/requirements.txt
+      - name: Verify LLM secret is available
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          if [ -n "$LLM_API_KEY" ]; then
+            echo "LLM_API_KEY is present (value hidden)."
+          else
+            echo "::warning::LLM_API_KEY is empty or unavailable to this workflow."
+          fi
       - name: Run lead scanner
         working-directory: ai-money-agent
         run: python main.py
