@@ -16,12 +16,23 @@ TRACKS = {
     "Изображения": ["изображ", "фото", "обработ", "удалить фон", "баннер", "обложк", "инфограф", "дизайн", "презентац"],
     "Короткий контент": ["видео", "shorts", "клип", "рилс", "reels", "монтаж", "субтитр", "youtube", "тик ток", "вертикальн"],
 }
+# Hard exclusions: reject jobs that are deceptive, unsafe, or clearly unrelated.
+EXCLUDE_TERMS = [
+    "положительный отзыв", "накрутить отзывы", "фейковый отзыв", "купить аккаунт",
+    "аренда аккаунта", "ставки", "казино", "криптоарбитраж", "инвестиции с гарантией",
+    "перевод денежных средств", "прием платежей", "оформить карту", "обналич",
+    "внести залог", "страховой взнос", "оплатить доступ", "оплата за отклик",
+    "работа курьером", "водитель", "актёр", "актер", "модель", "массовка",
+    "личное присутствие", "выезд на объект", "ремонт квартиры",
+]
 RISK_TERMS = [
     "оплатить отклик", "оплата за доступ", "внести залог", "страховой взнос",
     "предоплата исполнителя", "купить аккаунт", "перевести для проверки",
     "написать положительный отзыв", "накрутить отзывы", "фейковый отзыв",
+    "гарантированный доход", "без опыта доход",
 ]
-GOOD_TERMS = ["понятное тз", "техническое задание", "пример", "референс", "долгосрочно", "постоянно", "срочно"]
+GOOD_TERMS = ["понятное тз", "техническое задание", "пример", "референс", "долгосрочно", "постоянно"]
+AI_TERMS = ["нейросет", "ии ", "искусственный интеллект", "шаблон", "субтитр", "транскриб", "инфограф", "описание", "рерайт", "монтаж", "обработка"]
 
 
 @dataclass
@@ -34,18 +45,19 @@ class Lead:
     score: int
     risk_level: str
     budget_hint: str
+    ai_fit: str
     reason: str
     warning: str
     draft: str
 
 
 def clean(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+    return re.sub(r"\\s+", " ", value or "").strip()
 
 
 def classify(text: str) -> tuple[str, int]:
     normalized = text.casefold()
-    scores = {name: sum(2 if term in normalized else 0 for term in terms) for name, terms in TRACKS.items()}
+    scores = {name: sum(2 for term in terms if term in normalized) for name, terms in TRACKS.items()}
     track = max(scores, key=scores.get)
     return track, scores[track]
 
@@ -58,33 +70,49 @@ def load_sources() -> list[dict[str, str]]:
     return [item for item in config["sources"] if item.get("enabled")]
 
 
-def assess(title: str, summary: str, track_score: int) -> tuple[int, str, str, str, str]:
+def assess(title: str, summary: str, track_score: int) -> tuple[int, str, str, str, str, str]:
     text = (title + " " + summary).casefold()
     risk_hits = [term for term in RISK_TERMS if term in text]
-    risk = "Высокий" if risk_hits else "Низкий"
-    budget_match = re.search(r"(\d[\d\s]{2,}(?:[.,]\d{1,2})?\s*(?:₽|руб(?:лей|ля|ль)?))", title + " " + summary, re.I)
+    excluded = [term for term in EXCLUDE_TERMS if term in text]
+    budget_match = re.search(r"(\\d[\\d\\s]{2,}(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:лей|ля|ль)?))", title + " " + summary, re.I)
     budget = clean(budget_match.group(1)) if budget_match else "Не указан"
-    score = min(100, track_score * 12 + sum(5 for term in GOOD_TERMS if term in text) + (10 if budget != "Не указан" else 0) - (50 if risk_hits else 0))
-    reason = "Есть совпадение с нашими услугами"
+    ai_hits = [term for term in AI_TERMS if term in text]
+    ai_fit = "Высокая" if len(ai_hits) >= 2 else ("Средняя" if ai_hits else "Требует ручной оценки")
+    score = min(85, track_score * 10 + sum(4 for term in GOOD_TERMS if term in text))
+    if budget != "Не указан":
+        score += 10
+    else:
+        score -= 8
+    if risk_hits:
+        score -= 45
+    if excluded:
+        score = 0
+    score = max(0, min(100, score))
+    reasons = ["Совпадает с одним из поддерживаемых направлений"]
     if budget == "Не указан":
-        reason += "; бюджет нужно уточнить"
-    if any(term in text for term in ("долгосрочно", "постоянно")):
-        reason += "; возможна повторная работа"
-    warning = ("Не откликаться без тщательной проверки: обнаружены рискованные условия (" + ", ".join(risk_hits) + ")."
-               if risk_hits else "Проверь заказчика, объём, сроки, права на материалы и порядок оплаты до начала работы.")
-    return max(0, score), risk, budget, reason, warning
+        reasons.append("бюджет не указан — уточнить до отклика")
+    if ai_fit == "Высокая":
+        reasons.append("есть признаки задачи, которую можно существенно ускорить ИИ")
+    if excluded:
+        reasons.append("отклонено фильтром: " + ", ".join(excluded[:3]))
+    warning = ("ОТКЛОНЕНО: обнаружены неподходящие/сомнительные условия (" + ", ".join(excluded[:4]) + ")."
+               if excluded else
+               ("Высокий риск: " + ", ".join(risk_hits) + ". Не откликаться."
+                if risk_hits else
+                "Проверить заказчика, ТЗ, сроки, права на материалы и безопасный порядок оплаты."))
+    return score, ("Высокий" if risk_hits or excluded else "Низкий"), budget, ai_fit, "; ".join(reasons), warning
 
 
 def make_draft(title: str, track: str, summary: str) -> str:
     services = {
-        "Тексты": "текстом, описанием или редактурой",
-        "Изображения": "обложкой, баннером или обработкой изображения",
-        "Короткий контент": "коротким видео, монтажом или субтитрами",
+        "Тексты": "подготовкой или редактурой текста",
+        "Изображения": "дизайном или обработкой изображения",
+        "Короткий контент": "монтажом короткого видео или субтитрами",
     }
     detail = f" Вижу в описании: {summary[:180]}." if summary else ""
     return (f"Здравствуйте! Готов обсудить задачу «{title}». Могу помочь с {services[track]}. "
-            f"{detail} Подскажите, пожалуйста, какой нужен итоговый формат, есть ли примеры/референсы, "
-            "какой срок и бюджет предусмотрены? До согласования ТЗ и оплаты работу не начинаю.")
+            f"{detail} Уточните, пожалуйста, итоговый формат, объём, срок, бюджет и порядок приёмки. "
+            "До согласования ТЗ и безопасного порядка оплаты работу не начинаю.")
 
 
 def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[Lead]:
@@ -108,19 +136,19 @@ def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[L
             track, track_score = classify(title + " " + summary)
             if track_score == 0:
                 continue
-            score, risk, budget, reason, warning = assess(title, summary, track_score)
-            if score < min_score:
+            score, risk, budget, ai_fit, reason, warning = assess(title, summary, track_score)
+            if score < min_score or score == 0:
                 continue
-            found[link] = Lead(title, link, summary[:600], name, track, score, risk, budget, reason, warning,
+            found[link] = Lead(title, link, summary[:600], name, track, score, risk, budget, ai_fit, reason, warning,
                                make_draft(title, track, summary))
-    return sorted(found.values(), key=lambda x: (x.risk_level == "Низкий", x.score), reverse=True)
+    return sorted(found.values(), key=lambda x: (x.risk_level == "Низкий", x.score, x.budget_hint != "Не указан"), reverse=True)
 
 
 def main() -> None:
     load_dotenv(ROOT / ".env")
     sources = load_sources()
     limit = max(1, int(os.getenv("MAX_ENTRIES_PER_FEED", "60")))
-    minimum = max(0, int(os.getenv("MIN_MATCH_SCORE", "1")))
+    minimum = max(0, int(os.getenv("MIN_MATCH_SCORE", "18")))
     output = ROOT / "leads.csv"
     leads = collect(sources, limit, minimum) if sources else []
     fields = list(Lead.__dataclass_fields__.keys())
@@ -128,11 +156,11 @@ def main() -> None:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(asdict(item) for item in leads)
-    print(f"Найдено подходящих задач: {len(leads)}")
+    print(f"Найдено подходящих задач после фильтра: {len(leads)}")
     print(f"Сохранено в: {output}")
     for number, item in enumerate(leads[:15], 1):
         print()
-        print(f"{number}. [{item.track}; приоритет {item.score}/100; риск: {item.risk_level}] {item.title}")
+        print(f"{number}. [{item.track}; приоритет {item.score}/100; риск: {item.risk_level}; ИИ: {item.ai_fit}] {item.title}")
         print(f"Бюджет: {item.budget_hint}")
         print(item.url)
         print(item.warning)
