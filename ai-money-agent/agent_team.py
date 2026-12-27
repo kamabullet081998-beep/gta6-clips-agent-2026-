@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from llm_client import chat_json, configured
+from llm_client import chat_json, configured, last_call_status
 
 ROOT = Path(__file__).resolve().parent
 INPUT = ROOT / "leads.csv"
@@ -64,6 +64,7 @@ def prepare(lead: dict[str, str]) -> dict[str, object]:
         "existing_draft": lead.get("draft", ""),
     }
     ai = chat_json(SYSTEM_PROMPT, json.dumps(request_data, ensure_ascii=False)) if configured() else None
+    llm_status = last_call_status() if configured() else "not_configured"
     status, flags = quality_check(lead, ai)
     questions = [
         "Какой точный объём и итоговый формат результата?",
@@ -101,6 +102,7 @@ def prepare(lead: dict[str, str]) -> dict[str, object]:
         "proposal": proposal,
         "questions_for_client": questions,
         "work_plan": plan,
+        "llm_status": llm_status,
         "execution_state": "waiting_for_full_brief_and_user_approval",
         "execution_note": "Никакой заказ не принят, отклик не отправлен и деньги не потрачены. Для выполнения нужны полное ТЗ и исходные файлы.",
     }
@@ -112,7 +114,14 @@ def main() -> None:
     results.sort(key=lambda x: (x["status"] == "review_before_contact", x["score"]), reverse=True)
     safe = sum(x["status"] == "review_before_contact" for x in results)
     manual = len(results) - safe
-    llm_mode = "openai_compatible_llm" if configured() else "rules_only_no_external_llm"
+    llm_success = sum(x.get("llm_status") == "success" for x in results)
+    llm_attempts = sum(x.get("llm_status") not in ("not_configured", "not_called") for x in results)
+    if llm_success:
+        llm_mode = f"Groq_confirmed_{llm_success}_of_{len(results)}"
+    elif llm_attempts:
+        llm_mode = "Groq_configured_but_no_success"
+    else:
+        llm_mode = "rules_only_no_external_llm"
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "platform": "FL.ru",
@@ -130,6 +139,7 @@ def main() -> None:
         f"Сформирован: {payload['generated_at']}",
         "Площадка: FL.ru",
         f"Режим: {llm_mode}",
+        f"Успешных ответов Groq: {llm_success}; попыток: {llm_attempts}",
         "",
         "## Команда",
     ]
@@ -164,6 +174,7 @@ def main() -> None:
     REPORT_OUT.write_text("\n".join(lines), encoding="utf-8")
     print(f"Главный агент обработал проектов: {len(results)}")
     print(f"Режим: {llm_mode}")
+    print(f"Успешных ответов Groq: {llm_success}; попыток: {llm_attempts}")
     print(f"Отчёт: {REPORT_OUT}")
     print(f"Данные: {JSON_OUT}")
 
