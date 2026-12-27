@@ -2,6 +2,10 @@ name: Daily freelance lead scan
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "ai-money-agent/**"
+      - ".github/workflows/daily-lead-scan.yml"
   schedule:
     - cron: "0 6 * * *"
 
