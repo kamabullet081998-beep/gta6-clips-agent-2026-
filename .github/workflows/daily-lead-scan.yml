@@ -38,6 +38,13 @@ jobs:
           else
             echo "::warning::LLM_API_KEY is empty or unavailable to this workflow."
           fi
+      - name: Test Groq connectivity
+        working-directory: ai-money-agent
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_BASE_URL: https://api.groq.com/openai/v1
+          LLM_MODEL: openai/gpt-oss-20b
+        run: python llm_smoke_test.py
       - name: Run lead scanner
         working-directory: ai-money-agent
         run: python main.py
