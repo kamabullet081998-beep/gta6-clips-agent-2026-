@@ -6,6 +6,12 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+LAST_CALL_STATUS = "not_called"
+
+
+def last_call_status() -> str:
+    return LAST_CALL_STATUS
+
 
 def configured() -> bool:
     return bool(os.getenv("LLM_API_KEY") and os.getenv("LLM_MODEL") and os.getenv("LLM_API_BASE_URL"))
@@ -13,8 +19,11 @@ def configured() -> bool:
 
 def chat_json(system: str, user: str, timeout: int = 45) -> dict[str, Any] | None:
     """Call an OpenAI-compatible chat-completions endpoint; never logs secrets."""
+    global LAST_CALL_STATUS
     if not configured():
+        LAST_CALL_STATUS = "not_configured"
         return None
+    LAST_CALL_STATUS = "request_started"
     base = os.environ["LLM_API_BASE_URL"].rstrip("/")
     endpoint = base if base.endswith("/chat/completions") else base + "/chat/completions"
     payload = {
@@ -40,6 +49,20 @@ def chat_json(system: str, user: str, timeout: int = 45) -> dict[str, Any] | Non
             body = json.loads(response.read().decode("utf-8"))
         raw = body["choices"][0]["message"]["content"]
         parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else None
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, TypeError):
+        if isinstance(parsed, dict):
+            LAST_CALL_STATUS = "success"
+            return parsed
+        LAST_CALL_STATUS = "invalid_json_object"
+        return None
+    except urllib.error.HTTPError as exc:
+        LAST_CALL_STATUS = f"http_error_{exc.code}"
+        return None
+    except urllib.error.URLError:
+        LAST_CALL_STATUS = "network_error"
+        return None
+    except TimeoutError:
+        LAST_CALL_STATUS = "timeout"
+        return None
+    except (KeyError, IndexError, ValueError, TypeError):
+        LAST_CALL_STATUS = "invalid_response"
         return None
