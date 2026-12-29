@@ -16,7 +16,7 @@ def main() -> None:
     if result and result.get("status") == "ok":
         print("Groq smoke test: SUCCESS (valid JSON response received).")
     else:
-        print(f"Groq smoke test: FAILED ({status}). No API key or response content was printed.")
+        print(f"Groq smoke test: FAILED ({status}). API key is hidden.")
 
 
 if __name__ == "__main__":
