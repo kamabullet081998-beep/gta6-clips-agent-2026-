@@ -56,7 +56,7 @@ class Lead:
 
 
 def clean(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", html.unescape(value or "")).strip()
 
 
 def classify(text: str) -> tuple[str, int]:
