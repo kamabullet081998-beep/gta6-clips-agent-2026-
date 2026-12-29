@@ -43,7 +43,7 @@ jobs:
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE_URL: https://api.groq.com/openai/v1
-          LLM_MODEL: llama-3.3-70b-versatile
+          LLM_MODEL: qwen/qwen3.8-27b
         run: python llm_smoke_test.py
       - name: Run lead scanner
         working-directory: ai-money-agent
@@ -54,7 +54,7 @@ jobs:
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_BASE_URL: https://api.groq.com/openai/v1
-          LLM_MODEL: llama-3.3-70b-versatile
+          LLM_MODEL: qwen/qwen3.8-27b
         run: python agent_team.py
       - name: Verify Telegram secret is available
         if: always()
