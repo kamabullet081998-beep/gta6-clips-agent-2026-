@@ -55,7 +55,20 @@ def chat_json(system: str, user: str, timeout: int = 45) -> dict[str, Any] | Non
         LAST_CALL_STATUS = "invalid_json_object"
         return None
     except urllib.error.HTTPError as exc:
-        LAST_CALL_STATUS = f"http_error_{exc.code}"
+        # Keep only the provider's diagnostic message; never print credentials.
+        try:
+            error_body = json.loads(exc.read().decode("utf-8", errors="replace"))
+            error_obj = error_body.get("error", {}) if isinstance(error_body, dict) else {}
+            error_code = str(error_obj.get("code") or error_obj.get("type") or "")
+            error_message = str(error_obj.get("message") or "")
+            secret = os.environ.get("LLM_API_KEY", "")
+            if secret:
+                error_message = error_message.replace(secret, "[REDACTED]")
+            error_message = " ".join(error_message.split())[:240]
+            detail = ":".join(x for x in (error_code, error_message) if x)
+        except (ValueError, TypeError, AttributeError):
+            detail = ""
+        LAST_CALL_STATUS = f"http_error_{exc.code}" + (f" ({detail})" if detail else "")
         return None
     except urllib.error.URLError:
         LAST_CALL_STATUS = "network_error"
