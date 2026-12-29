@@ -54,7 +54,7 @@ def make_report() -> str:
         "",
     ]
     for item in items[:5]:
-        title = str(item.get("title") or "Без названия").replace("\\n", " ")[:110]
+        title = str(item.get("title") or "Без названия").replace("\n", " ")[:110]
         score = item.get("score", "?")
         risk = item.get("risk", "не определён")
         url = str(item.get("url") or "")
@@ -63,7 +63,7 @@ def make_report() -> str:
             lines.append(url[:300])
         lines.append("")
     lines.append("Это только подбор и подготовка. Отклики, принятие заказов и расходы — только после твоего подтверждения.")
-    return "\\n".join(lines)[:3900]
+    return "\n".join(lines)[:3900]
 
 
 def main() -> None:
