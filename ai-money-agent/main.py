@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import json
 import os
 import re
@@ -47,6 +48,7 @@ class Lead:
     score: int
     risk_level: str
     budget_hint: str
+    budget_amount: int
     ai_fit: str
     reason: str
     warning: str
@@ -76,12 +78,24 @@ def assess(title: str, summary: str, track_score: int) -> tuple[int, str, str, s
     text = (title + " " + summary).casefold()
     risk_hits = [term for term in RISK_TERMS if term in text]
     excluded = [term for term in EXCLUDE_TERMS if term in text]
-    budget_match = re.search(r"(\d[\d\s]{2,}(?:[.,]\d{1,2})?\s*(?:₽|руб(?:лей|ля|ль)?))", title + " " + summary, re.I)
-    budget = clean(budget_match.group(1)) if budget_match else "Не указан"
+    budget_text = clean(title + " " + summary)
+    budget_match = re.search(r"(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(?:₽|руб(?:лей|ля|ль)?|р\.)", budget_text, re.I)
+    if not budget_match:
+        budget_match = re.search(r"бюджет\s*[:\-]?\s*(\d[\d\s]*(?:[.,]\d{1,2})?)", budget_text, re.I)
+    budget_amount = 0
+    if budget_match:
+        amount_text = re.sub(r"\s+", "", budget_match.group(1)).replace(",", ".")
+        try:
+            budget_amount = int(float(amount_text))
+        except ValueError:
+            budget_amount = 0
+    budget = f"{budget_amount:,}".replace(",", " ") + " ₽" if budget_amount else "Не указан"
     ai_hits = [term for term in AI_TERMS if term in text]
     ai_fit = "Высокая" if len(ai_hits) >= 2 else ("Средняя" if ai_hits else "Требует ручной оценки")
     score = min(85, track_score * 10 + sum(4 for term in GOOD_TERMS if term in text))
-    if budget != "Не указан":
+    if budget_amount >= 1000:
+        score += 18  # Give >=1,000 ₽ projects priority in ranking.
+    elif budget_amount >= 500:
         score += 10
     else:
         score -= 8
@@ -102,7 +116,7 @@ def assess(title: str, summary: str, track_score: int) -> tuple[int, str, str, s
                ("Высокий риск: " + ", ".join(risk_hits) + ". Не откликаться."
                 if risk_hits else
                 "Проверить заказчика, ТЗ, сроки, права на материалы и безопасный порядок оплаты."))
-    return score, ("Высокий" if risk_hits or excluded else "Низкий"), budget, ai_fit, "; ".join(reasons), warning
+    return score, ("Высокий" if risk_hits or excluded else "Низкий"), budget, budget_amount, ai_fit, "; ".join(reasons), warning
 
 
 def make_draft(title: str, track: str, summary: str) -> str:
@@ -171,15 +185,18 @@ def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[L
             if track_score == 0:
                 continue
             stats["matched_track"] += 1
-            score, risk, budget, ai_fit, reason, warning = assess(title, summary, track_score)
+            score, risk, budget, budget_amount, ai_fit, reason, warning = assess(title, summary, track_score)
+            if budget_amount < 500:
+                stats["filtered_score"] += 1
+                continue
             if score < min_score or score == 0:
                 stats["filtered_score"] += 1
                 continue
             stats["accepted"] += 1
-            found[link] = Lead(title, link, summary[:600], name, track, score, risk, budget, ai_fit, reason, warning,
+            found[link] = Lead(title, link, summary[:600], name, track, score, risk, budget, budget_amount, ai_fit, reason, warning,
                                make_draft(title, track, summary))
     print("Диагностика источников:", json.dumps(stats, ensure_ascii=False))
-    return sorted(found.values(), key=lambda x: (x.risk_level == "Низкий", x.score, x.budget_hint != "Не указан"), reverse=True)
+    return sorted(found.values(), key=lambda x: (x.risk_level == "Низкий", x.budget_amount >= 1000, x.score, x.budget_amount), reverse=True)
 
 
 def main() -> None:
