@@ -6,6 +6,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -148,17 +149,36 @@ def collect(sources: list[dict[str, str]], limit: int, min_score: int) -> list[L
             except urllib.error.HTTPError as direct_error:
                 if direct_error.code != 403:
                     raise
-                # FL.ru may reject GitHub-hosted runner IPs. Retry the same public
-                # FL.ru RSS through a no-key XML proxy; no account data is sent.
-                proxy_url = "https://proxy.cors.dev/" + url
-                proxy_request = urllib.request.Request(
-                    proxy_url,
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; AIMoneyAgent/1.0)",
-                             "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"},
-                )
-                with urllib.request.urlopen(proxy_request, timeout=30) as response:
-                    feed_body = response.read()
-                transport = "cors_proxy_after_direct_403"
+                # FL.ru may reject GitHub-hosted runner IPs. Retry only the same
+                # public FL.ru RSS through no-key XML relays; no account data is sent.
+                feed_body = None
+                proxy_errors = []
+                proxy_urls = [
+                    ("cors.dev", "https://proxy.cors.dev/" + url),
+                    ("AllOrigins", "https://api.allorigins.win/raw?url=" + urllib.parse.quote(url, safe="")),
+                ]
+                for proxy_name, proxy_url in proxy_urls:
+                    try:
+                        proxy_request = urllib.request.Request(
+                            proxy_url,
+                            headers={"User-Agent": "Mozilla/5.0 (compatible; AIMoneyAgent/1.0)",
+                                     "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"},
+                        )
+                        with urllib.request.urlopen(proxy_request, timeout=30) as response:
+                            candidate = response.read()
+                        candidate_feed = feedparser.parse(candidate)
+                        if candidate_feed.entries:
+                            feed_body = candidate
+                            transport = proxy_name + "_after_direct_403"
+                            break
+                        proxy_errors.append(proxy_name + ": response contained no RSS entries")
+                    except (urllib.error.URLError, TimeoutError, OSError) as proxy_error:
+                        code = getattr(proxy_error, "code", "")
+                        proxy_errors.append(proxy_name + ": " + (f"HTTP {code}" if code else type(proxy_error).__name__))
+                if feed_body is None:
+                    stats["feeds"] += 1
+                    print(f"Не удалось загрузить RSS {source['name']} после прямого HTTP 403: " + "; ".join(proxy_errors))
+                    continue
             parsed = feedparser.parse(feed_body)
             if transport != "direct":
                 print(f"RSS {source['name']}: получено через резервный прокси после прямого HTTP 403.")
